@@ -1,0 +1,89 @@
+services:
+  server:
+    image: local/judge0-java:1.13.1
+    build:
+      context: .
+      dockerfile: Dockerfile
+    privileged: true
+    ports:
+      - "127.0.0.1:2358:2358"
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms8m -Xmx256m -XX:ReservedCodeCacheSize=64m -XX:CompressedClassSpaceSize=64m -XX:+UseSerialGC -XX:ActiveProcessorCount=2"
+    configs:
+      - source: judge0-config
+        target: /judge0.conf
+    restart: unless-stopped
+    depends_on:
+      - db
+      - redis
+
+  worker:
+    image: local/judge0-java:1.13.1
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["./scripts/workers"]
+    privileged: true
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms8m -Xmx256m -XX:ReservedCodeCacheSize=64m -XX:CompressedClassSpaceSize=64m -XX:+UseSerialGC -XX:ActiveProcessorCount=2"
+    configs:
+      - source: judge0-config
+        target: /judge0.conf
+    restart: unless-stopped
+    depends_on:
+      - db
+      - redis
+
+  db:
+    image: postgres:16.2
+    environment:
+      POSTGRES_DB: judge0
+      POSTGRES_USER: judge0
+      POSTGRES_PASSWORD: ${JUDGE0_POSTGRES_PASSWORD:?Set JUDGE0_POSTGRES_PASSWORD in judge0/.env}
+    volumes:
+      - judge0-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.2.4
+    command:
+      - bash
+      - -c
+      - 'docker-entrypoint.sh --appendonly no --requirepass "$$REDIS_PASSWORD"'
+    environment:
+      REDIS_PASSWORD: ${JUDGE0_REDIS_PASSWORD:?Set JUDGE0_REDIS_PASSWORD in judge0/.env}
+    restart: unless-stopped
+
+configs:
+  judge0-config:
+    content: |
+      JUDGE0_TELEMETRY_ENABLE=false
+      ENABLE_WAIT_RESULT=true
+      ENABLE_BATCHED_SUBMISSIONS=false
+      MAX_SUBMISSION_BATCH_SIZE=1
+      SUBMISSION_CACHE_DURATION=0
+      MAX_QUEUE_SIZE=50
+      AUTHN_HEADER=X-Auth-Token
+      AUTHN_TOKEN=${JUDGE0_AUTHN_TOKEN:?Set JUDGE0_AUTHN_TOKEN in judge0/.env}
+      REDIS_HOST=redis
+      REDIS_PORT=6379
+      REDIS_PASSWORD=${JUDGE0_REDIS_PASSWORD:?Set JUDGE0_REDIS_PASSWORD in judge0/.env}
+      POSTGRES_HOST=db
+      POSTGRES_PORT=5432
+      POSTGRES_DB=judge0
+      POSTGRES_USER=judge0
+      POSTGRES_PASSWORD=${JUDGE0_POSTGRES_PASSWORD:?Set JUDGE0_POSTGRES_PASSWORD in judge0/.env}
+      CPU_TIME_LIMIT=5
+      MAX_CPU_TIME_LIMIT=15
+      ENABLE_PER_PROCESS_AND_THREAD_TIME_LIMIT=true
+      WALL_TIME_LIMIT=10
+      MAX_WALL_TIME_LIMIT=20
+      MEMORY_LIMIT=128000
+      MAX_MEMORY_LIMIT=1024000
+      ENABLE_PER_PROCESS_AND_THREAD_MEMORY_LIMIT=true
+      MAX_FILE_SIZE=1024
+      ALLOW_ENABLE_NETWORK=false
+      ENABLE_NETWORK=false
+
+volumes:
+  judge0-data:

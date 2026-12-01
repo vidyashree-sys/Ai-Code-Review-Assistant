@@ -1,5 +1,5 @@
 {
-  "name": "client",
+  "name": "codewise-client",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -11,10 +11,19 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
+    "axios": "^1.13.6",
     "bootstrap": "^5.3.8",
+    "date-fns": "^4.1.0",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "react": "^19.2.0",
     "react-bootstrap": "^2.10.10",
-    "react-dom": "^19.2.0"
+    "react-diff-viewer-continued": "^4.2.0",
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "react-resizable-panels": "^4.7.3",
+    "react-router-dom": "^7.13.1",
+    "react-split": "^2.0.14"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

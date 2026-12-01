@@ -1,42 +1,57 @@
 const mongoose = require('mongoose');
 
 const ReviewSchema = new mongoose.Schema({
-  // Link this review to a specific user
   userId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
     required: true
   },
-  title: {
+  challengeId: {
     type: String,
-    required: true,
-    default: "Untitled Review"
+    trim: true
+  },
+  challengeTitle: {
+    type: String,
+    trim: true
   },
   language: {
     type: String,
-    required: true, // e.g., 'javascript', 'python', 'cpp'
-    default: 'javascript'
+    required: true
   },
-  codeSnippet: {
+  code: {
     type: String,
     required: true
   },
-  // This object stores everything we get back from Gemini/OpenAI
-  analysis: {
-    healthScore: { 
-        type: Number, 
-        default: 0 
-    },
-    summary: String,
-    bugs: [String], // Array of strings for list of bugs
-    improvements: [String],
-    suggestedCode: String // The 'fixed' version of the code
-  },
-  status: {
+  review: {
     type: String,
-    enum: ['pending', 'completed', 'failed'],
-    default: 'pending'
+    required: true
+  },
+
+  // ADDED THIS LINE BELOW
+  efficiencyScore: {
+    type: Number,
+    default: 0
+  },
+  passedTests: {
+    type: Number,
+    default: 0
+  },
+  totalTests: {
+    type: Number,
+    default: 0
+  },
+  testResults: {
+    type: [mongoose.Schema.Types.Mixed],
+    default: []
+  },
+  solved: {
+    type: Boolean,
+    default: false
+  },
+  createdAt: {
+    type: Date,
+    default: Date.now
   }
-}, { timestamps: true }); // Automatically adds createdAt and updatedAt
+});
 
 module.exports = mongoose.model('Review', ReviewSchema);
