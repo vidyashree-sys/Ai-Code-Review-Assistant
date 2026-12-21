@@ -11,57 +11,44 @@ const LANGUAGE_IDS = Object.freeze({
   ruby: 72,
 });
 
-const { execFile } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+const { getQuickJS } = require('quickjs-emscripten');
 
-async function runJavaScriptInDocker(source) {
-  if (!['darwin', 'linux', 'win32'].includes(process.platform)) {
-    throw new Error('JavaScript fallback execution is only supported on Docker Desktop hosts.');
-  }
+async function runJavaScriptInQuickJS(source) {
+  const QuickJS = await getQuickJS();
+  const runtime = QuickJS.newRuntime();
+  runtime.setMemoryLimit(128 * 1024 * 1024);
+  let runtimeDeadline = Date.now() + 15000;
+  runtime.setInterruptHandler(() => Date.now() > runtimeDeadline);
 
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codewise-js-'));
-  const sourcePath = path.join(workDir, 'solution.js');
-  fs.writeFileSync(sourcePath, source, 'utf8');
+  const context = runtime.newContext();
+  const lines = [];
 
-  const args = [
-    'run',
-    '--rm',
-    '--network', 'none',
-    '--read-only',
-    '--memory', '128m',
-    '--cpus', '1',
-    '--pids-limit', '128',
-    '--security-opt', 'no-new-privileges',
-    '--cap-drop', 'ALL',
-    '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m',
-    '-v', `${workDir}:/sandbox:ro`,
-    '-w', '/sandbox',
-    '--entrypoint', '/bin/bash',
-    'judge0/judge0:1.13.1',
-    '-c',
-    '/usr/bin/node /sandbox/solution.js',
-  ];
-
-  return new Promise((resolve, reject) => {
-    execFile('docker', args, {
-      timeout: 15000,
-      windowsHide: true,
-      maxBuffer: 1024 * 1024,
-    }, (error, stdout, stderr) => {
-      fs.rmSync(workDir, { recursive: true, force: true });
-      if (error) {
-        if (error.killed) {
-          reject(new Error('Time Limit Exceeded'));
-          return;
-        }
-        reject(new Error(stderr?.trim() || error.message));
-        return;
-      }
-      resolve({ stdout: stdout || '', stderr: stderr || '' });
-    });
+  const log = context.newFunction('log', (handle) => {
+    if (handle) {
+      const text = context.getString(handle);
+      lines.push(text);
+    }
   });
+  const consoleObject = context.newObject();
+  context.setProp(consoleObject, 'log', log);
+  context.setProp(context.global, 'console', consoleObject);
+  log.dispose();
+  consoleObject.dispose();
+
+  const result = context.evalCode(source, 'solution.js');
+  if (result.error) {
+    const errorHandle = result.error;
+    const details = context.dump(errorHandle);
+    errorHandle.dispose();
+    if (details?.name === 'Interrupted' || details?.message === 'interrupted') {
+      throw new Error('Time Limit Exceeded');
+    }
+    throw new Error(typeof details === 'string' ? details : details?.message || 'JavaScript runtime error');
+  }
+  result.value.dispose();
+  context.dispose();
+  runtime.dispose();
+  return { stdout: lines.join('\n'), stderr: '' };
 }
 
 const snakeCase = (name) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
@@ -666,7 +653,7 @@ async function runJudge0(challenge, language, code, tests) {
 
     if (result.status.id === 5 && (language === 'javascript' || language === 'typescript')) {
       try {
-        const fallback = await runJavaScriptInDocker(sourceFor(language, challenge, tests, code));
+        const fallback = await runJavaScriptInQuickJS(sourceFor(language, challenge, tests, code));
         if (fallback.stderr) {
           return {
             error: 'Runtime Error',
@@ -700,6 +687,32 @@ async function runJudge0(challenge, language, code, tests) {
   } catch (error) {
     if (error.name === 'AbortError') throw new Error('The code runner timed out. Please try again.');
     if (error.name === 'TypeError' && error.message === 'fetch failed') {
+      if (language === 'javascript' || language === 'typescript') {
+        try {
+          const fallback = await runJavaScriptInQuickJS(sourceFor(language, challenge, tests, code));
+          if (fallback.stderr) {
+            return {
+              error: 'Runtime Error',
+              details: fallback.stderr.slice(0, 4000),
+              statusId: 7,
+            };
+          }
+          return {
+            results: parseCases(fallback.stdout, tests),
+            runtime: null,
+            memory: null,
+          };
+        } catch (fallbackError) {
+          if (fallbackError.message === 'Time Limit Exceeded') {
+            return {
+              error: 'Time Limit Exceeded',
+              details: 'Your JavaScript solution exceeded the 15-second execution limit.',
+              statusId: 5,
+            };
+          }
+          throw new Error(`JavaScript execution failed: ${fallbackError.message}`);
+        }
+      }
       throw new Error(`Judge0 is unreachable at ${baseUrl}. Start the Judge0 Docker services and verify JUDGE0_URL.`);
     }
     throw error;
