@@ -51,6 +51,48 @@ async function runJavaScriptInQuickJS(source) {
   return { stdout: lines.join('\n'), stderr: '' };
 }
 
+async function runHostedFallback(language, source) {
+  const compiler = language === 'java'
+    ? 'openjdk-jdk-21+35'
+    : language === 'python'
+      ? 'cpython-3.11.18'
+      : null;
+  if (!compiler) return null;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const compileSource = language === 'java'
+      ? source.replace(/public\s+class\s+Main\b/, 'class Main')
+      : source;
+    const response = await fetch('https://wandbox.org/api/compile.json', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ compiler, code: compileSource }),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result.compiler_message || result.message || `Hosted compiler returned HTTP ${response.status}`);
+    }
+    if (result.status !== '0') {
+      throw new Error(
+        result.compiler_error?.trim()
+          || result.compiler_message?.trim()
+          || result.program_error?.trim()
+          || result.program_message?.trim()
+          || 'Hosted compiler returned a runtime error.',
+      );
+    }
+    return result.program_output || '';
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('Hosted Java/Python compiler timed out.');
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 const snakeCase = (name) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 const pascalCase = (name) => `${name[0].toUpperCase()}${name.slice(1)}`;
 
@@ -678,6 +720,28 @@ async function runJudge0(challenge, language, code, tests) {
       }
     }
 
+    if (['java', 'python'].includes(language)) {
+      try {
+        const fallbackOutput = await runHostedFallback(
+          language,
+          sourceFor(language, challenge, tests, code),
+        );
+        if (fallbackOutput !== null) {
+          return {
+            results: parseCases(fallbackOutput, tests),
+            runtime: null,
+            memory: null,
+          };
+        }
+      } catch (fallbackError) {
+        return {
+          error: 'Hosted Compiler Error',
+          details: fallbackError.message,
+          statusId: result.status.id,
+        };
+      }
+    }
+
     const details = [compileOutput, stderr, stdout].filter(Boolean).join('\n').slice(0, 4000);
     return {
       error: result.status.description || 'Code could not be executed.',
@@ -711,6 +775,21 @@ async function runJudge0(challenge, language, code, tests) {
             };
           }
           throw new Error(`JavaScript execution failed: ${fallbackError.message}`);
+        }
+      }
+      if (['java', 'python'].includes(language)) {
+        try {
+          const fallbackOutput = await runHostedFallback(
+            language,
+            sourceFor(language, challenge, tests, code),
+          );
+          return {
+            results: parseCases(fallbackOutput, tests),
+            runtime: null,
+            memory: null,
+          };
+        } catch (fallbackError) {
+          throw new Error(`Hosted ${language} compiler failed: ${fallbackError.message}`);
         }
       }
       throw new Error(`Judge0 is unreachable at ${baseUrl}. Start the Judge0 Docker services and verify JUDGE0_URL.`);
