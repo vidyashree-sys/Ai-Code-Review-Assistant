@@ -37,4 +37,8 @@ The runner is pinned to Judge0 CE `1.13.1`. It uses language IDs for JavaScript,
 
 The local Judge0 image passes fixed JVM options through the sandbox so Java can start within its memory limit. Java submissions are limited to 1 GB and compilation to 15 seconds; other languages retain their 128 MB limit.
 
+AI code analysis uses `gemini-3.5-flash-lite` first, with `gemini-3.8-flash` as a fallback. Both model requests use the Gemini API `generateContent` endpoint.
+
+When Docker Desktop cannot start JavaScript submissions through Judge0 `isolate`, the JavaScript and TypeScript runner uses a hardened disposable Docker container as a fallback. The fallback disables networking, filesystem writes, privileges, and extra capabilities, and enforces memory, CPU, process, and wall-time limits.
+
 Stop the service with `docker compose --env-file .env down`. To preserve progress data, do not remove the `judge0-data` volume.

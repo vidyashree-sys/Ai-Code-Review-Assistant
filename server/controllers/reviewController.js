@@ -5,7 +5,7 @@ const challenges = require('../../shared/challenges.json');
 const challengeTests = require('../data/challengeTests');
 const { LANGUAGE_IDS, runJudge0 } = require('../services/judge0Runner');
 
-const reviewModels = ['gemini-3.8-flash', 'gemini-2.5-flash'];
+const reviewModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
 
 exports.generateReview = async (req, res) => {
     const { code, language, challengeId } = req.body;
@@ -61,7 +61,7 @@ ${code}
         const timeout = setTimeout(() => controller.abort(), 25000);
 
         try {
-            const url = `https://generativelanguage.googleapis.com/v1/models/${model}:generateContent?key=${apiKey}`;
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
             const response = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

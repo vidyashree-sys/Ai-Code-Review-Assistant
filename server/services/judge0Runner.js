@@ -11,6 +11,59 @@ const LANGUAGE_IDS = Object.freeze({
   ruby: 72,
 });
 
+const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+async function runJavaScriptInDocker(source) {
+  if (!['darwin', 'linux', 'win32'].includes(process.platform)) {
+    throw new Error('JavaScript fallback execution is only supported on Docker Desktop hosts.');
+  }
+
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codewise-js-'));
+  const sourcePath = path.join(workDir, 'solution.js');
+  fs.writeFileSync(sourcePath, source, 'utf8');
+
+  const args = [
+    'run',
+    '--rm',
+    '--network', 'none',
+    '--read-only',
+    '--memory', '128m',
+    '--cpus', '1',
+    '--pids-limit', '128',
+    '--security-opt', 'no-new-privileges',
+    '--cap-drop', 'ALL',
+    '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m',
+    '-v', `${workDir}:/sandbox:ro`,
+    '-w', '/sandbox',
+    '--entrypoint', '/bin/bash',
+    'judge0/judge0:1.13.1',
+    '-c',
+    '/usr/bin/node /sandbox/solution.js',
+  ];
+
+  return new Promise((resolve, reject) => {
+    execFile('docker', args, {
+      timeout: 15000,
+      windowsHide: true,
+      maxBuffer: 1024 * 1024,
+    }, (error, stdout, stderr) => {
+      fs.rmSync(workDir, { recursive: true, force: true });
+      if (error) {
+        if (error.killed) {
+          reject(new Error('Time Limit Exceeded'));
+          return;
+        }
+        reject(new Error(stderr?.trim() || error.message));
+        return;
+      }
+      resolve({ stdout: stdout || '', stderr: stderr || '' });
+    });
+  });
+}
+
 const snakeCase = (name) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 const pascalCase = (name) => `${name[0].toUpperCase()}${name.slice(1)}`;
 
@@ -609,6 +662,33 @@ async function runJudge0(challenge, language, code, tests) {
         runtime: result.time || null,
         memory: result.memory || null,
       };
+    }
+
+    if (result.status.id === 5 && (language === 'javascript' || language === 'typescript')) {
+      try {
+        const fallback = await runJavaScriptInDocker(sourceFor(language, challenge, tests, code));
+        if (fallback.stderr) {
+          return {
+            error: 'Runtime Error',
+            details: fallback.stderr.slice(0, 4000),
+            statusId: result.status.id,
+          };
+        }
+        return {
+          results: parseCases(fallback.stdout, tests),
+          runtime: null,
+          memory: null,
+        };
+      } catch (error) {
+        if (error.message === 'Time Limit Exceeded') {
+          return {
+            error: 'Time Limit Exceeded',
+            details: 'Your JavaScript solution exceeded the 15-second execution limit.',
+            statusId: 5,
+          };
+        }
+        throw new Error(`JavaScript fallback execution failed: ${error.message}`);
+      }
     }
 
     const details = [compileOutput, stderr, stdout].filter(Boolean).join('\n').slice(0, 4000);
